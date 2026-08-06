@@ -281,15 +281,16 @@ As with `audit_point_anomalies`, an explicitly passed value always wins; `domain
 
 A "stuck" value is one that repeats unchanged for an implausibly long run. In sensor data this is the classic signature of a frozen instrument: the hardware failed but is still reporting its last reading. In financial data it usually means a forward-fill was applied somewhere upstream and nobody wrote it down.
 
-The implementation is a standard run-length grouping:
+The implementation is a run-length grouping over a **bridged** view of the series, not the raw one:
 
 ```python
-diffs  = series.diff().ne(0).cumsum()          # a new group ID whenever the value changes
-counts = series.groupby(diffs).transform("count")
+bridge_series = series.interpolate(method="linear", limit=1)
+diffs  = bridge_series.diff().ne(0).cumsum()   # a new group ID whenever the value changes
+counts = bridge_series.groupby(diffs).transform("count")
 stuck  = (counts > stuck_window) & series.notna()
 ```
 
-Two details worth noting. First, the comparison is **strictly greater than**, so `stuck_window=5` flags runs of 6 or more. Second, `diff()` against a NaN yields NaN, which is `!= 0`, so a NaN correctly breaks a run into two: a gap in the middle of repeated values does not count as one long freeze.
+Two details worth noting. First, the comparison is **strictly greater than**, so `stuck_window=5` flags runs of 6 or more. Second — and this is the opposite of what grouping on the raw series would do — a single missing reading inside an otherwise-flat run still counts as one continuous stuck run, not two shorter ones. Grouping on the raw series would split it: `diff()` against a NaN yields NaN, which is `!= 0`, so the gap itself and the row right after it would both look like "changed," and neither resulting half might cross `stuck_window` even though the true, uninterrupted run does. Interpolating a single NaN (`limit=1`) only produces a zero diff when both neighbours already agree, so a genuine transition — a gap between two *different* values — still breaks the group correctly; this bridges a real stuck run without masking a real change. Concretely: `[1, 1, 1, NaN, 1, 1, 1]` bridges to one run of length 7, but `[1, 1, 1, NaN, 2, 2, 2]` still correctly splits into two runs of 3.
 
 ### How ANO003 works: contextual spikes
 

@@ -98,7 +98,7 @@ print(tsa.__version__)
 ```
 
 ```
-0.4.0
+0.5.0
 ```
 
 If that prints a version, you are ready for the [Quickstart](Quickstart).

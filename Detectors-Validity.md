@@ -67,7 +67,7 @@ This catches structural corruption that no per-column bound can see. A bid of 10
 
 ### The flat shorthand
 
-If you pass a dict with neither a `"bounds"` nor a `"relations"` key, `scan()` treats the whole thing as bounds:
+If you pass a dict that isn't in the nested shape, `scan()` treats the whole thing as bounds:
 
 ```python
 constraints={"spread": {"min": 0}}                 # shorthand
@@ -75,6 +75,20 @@ constraints={"bounds": {"spread": {"min": 0}}}     # identical, explicit
 ```
 
 The explicit form is clearer, and it is the only form that lets you add relations later.
+
+**How the two forms are told apart.** Not by whether the dict happens to contain keys named `"bounds"` or `"relations"`, but by *shape*. A nested `"bounds"` value is always a dict mapping every column to its own spec dict; a nested `"relations"` value is always a list/tuple of pairs. A flat per-column spec can never take either shape, so this is unambiguous even when a column is itself named `"bounds"` or `"relations"`:
+
+```python
+# A flat bounds dict for two columns, one of them named "relations".
+# Recognised correctly as flat, not misread as the nested form, because
+# {"min": 0} is a spec dict, not a list of pairs.
+constraints={
+    "spread":    {"min": 0, "min_exclusive": True},
+    "relations": {"min": 0},
+}
+```
+
+This used to be decided by key presence alone, which broke exactly this case: a real column named `"relations"` made the nested-form detection fire incorrectly, and `audit_validity` crashed trying to unpack the column's own spec dict as a `(low, high)` pair.
 
 ---
 

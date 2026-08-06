@@ -152,7 +152,7 @@ pd.DataFrame(report.prevalence())
 
 Each row has: `code`, `module`, `severity`, `column`, `n_groups`, `total_groups`, `pct`, `n_issues`, `example_groups`.
 
-`to_json()` gains a `panel` block containing `group_col`, `n_groups`, and the full prevalence table; individual issues carry their `group`.
+`to_json()` gains a `panel` block containing `group_col`, `n_groups`, and the full prevalence table; individual issues carry their `group`. `to_pdf()` renders the same prevalence table in place of the raw per-issue listing, since a large panel's issue count can span hundreds of continuation pages otherwise.
 
 ---
 
@@ -320,6 +320,12 @@ report = tsa.scan(panel, group_col="ticker", domain="finance", run_stationarity=
 clean = report.apply_fixes(panel)
 ```
 
+`fix()` accepts `group_col=` directly too, for the one-shot scan + repair form:
+
+```python
+clean, report = tsa.fix(panel, target="direction", group_col="ticker", domain="finance")
+```
+
 **This matters more than it sounds.** Repairing an interleaved panel as one series carries values across entity boundaries. Measured on a two-entity panel where one series sits near 10 and the other near 1000, a gap in the low series was filled with **~1000**, the other entity's values, silently. Partitioning first fills it with ~10, correctly.
 
 Three guarantees on top of the usual ones:
@@ -339,6 +345,17 @@ for entry in report.last_fixes:
 
 ---
 
+## Health score is per-entity, not pooled
+
+`health_score()` (and the health block inside `to_json()`/`to_pdf()`) recomputes each outlier/spike/stuck mask **per entity**, against only that entity's own Issues, when the report came from a `group_col=` scan:
+
+```python
+report = tsa.scan(panel, group_col="ticker", domain="finance", run_stationarity=False)
+report.health_score(panel)
+```
+
+This matters for the same reason repair does. Recomputing one mask across the whole interleaved panel mixes every entity's values into a single mean/std/rolling-window: a real outlier in a small-scale entity can be diluted below a large-scale entity's ordinary range and vanish from the score entirely, or the reverse. Scoring per entity mirrors what the original per-entity scan and `apply_fixes()` already do.
+
 ## Performance
 
 Panel scanning runs the full check suite **once per entity**. Cost scales linearly with entity count, and the ADF stationarity test (PRF003) dominates.
@@ -354,8 +371,6 @@ Non-stationarity is a per-column modeling note rated INFO. Across 500 entities i
 ---
 
 ## Limitations
-
-**Health score is computed on the pooled frame.** It counts affected cells across the whole panel and does not break down per entity.
 
 **No parallelism.** Entities are scanned sequentially.
 

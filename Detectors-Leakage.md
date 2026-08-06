@@ -358,7 +358,11 @@ audit_temporal_leakage(
 
 Both `excess_threshold` and `min_correlation` must be satisfied, so a large excess over a tiny baseline is not enough on its own.
 
-**Implementation note.** The target's autocorrelations do not depend on any feature, so the shifted target series and their persistence correlations are computed once before the per-feature loop rather than inside it.
+**Implementation note.** The shifted target series do not depend on any feature, so they're built once before the per-feature loop. A whole-series persistence correlation is also computed once, but only as a cheap pre-filter to skip a lag outright when even that loosest possible sample is too small; it is never used in the `expected(k)` math itself.
+
+**All three correlations are aligned to one common sample per feature and lag.** `corr(feature_t, target_t)`, `corr(target_t, target_{t+k})`, and `corr(feature_t, target_{t+k})` are computed on the rows where the feature, the target, and the lag-`k`-shifted target are all simultaneously non-null, not on three independently pairwise-complete samples. This matters whenever a feature has its own missingness, e.g. a column only recorded starting partway through the series (a new data source, a sensor installed later). The target's persistence can differ materially between the period the feature actually occupies and the series as a whole, and measuring it on the wrong population can either mask a real leak or, less often, flag an honest feature.
+
+Concretely: on a synthetic target with a genuine regime change (persistence 0.97 for the first half, 0.0 for the second) and a feature recorded only in the low-persistence half, persistence measured on the *whole* series comes out around 0.75; measured on just the feature's own rows, around 0.22. That gap is far larger than the default `excess_threshold` of 0.1. A real lag −1 leak planted in that feature scored an excess of only ~0.06 (unflagged) when persistence was measured on the whole series, versus ~0.14 (flagged, correctly) when aligned to the feature's own rows. Fully populated features are unaffected either way, since their aligned sample equals the whole series.
 
 ### Evidence
 
@@ -522,7 +526,7 @@ Then it reports the count, the maximum lookahead in days, and the earliest offen
 - Violations number fewer than `min_violations`
 - All values in the column are NaN
 
-Raises `ValueError` if the index is not a `DatetimeIndex`, if a listed column does not exist, if a Series fails to align, or if the spec is neither a Series nor a Timedelta.
+Raises `ValueError` if the index is not a `DatetimeIndex`, if a listed column does not exist, if a Series fails to align, if the spec is neither a Series nor a Timedelta, or if a Series spec's timezone awareness does not match `df.index`'s (one tz-aware, the other tz-naive). That last case used to fail as a raw `TypeError` from deep inside the internal `avail > idx` comparison, confusing for what is usually a mundane mistake (the index was `tz_localize`'d, the release-date metadata came from somewhere that wasn't). It now raises here, naming which side is tz-aware and which is tz-naive.
 
 ### Worked example
 
@@ -663,9 +667,11 @@ A pair is **skipped when either column alone already reaches the threshold.**
 
 Without this, one leaky column poisons the whole report: if `leak` alone reproduces the target, then every pair containing `leak` also hits R² 1.0, producing k−1 findings for something LEK001 already reported once. That case belongs to LEK001; LEK005 is only for leakage that emerges from the *combination*.
 
+**"Already reaches the threshold" is checked by two metrics, not one.** The guard takes the max of this module's own adjusted R² *and* LEK001's own equivalence score (AUC for a binary target, Spearman for continuous) for each column. Relying on R² alone used to miss exactly the case LEK001 exists for: a strong monotonic but non-linear relationship scores near 1.0 on AUC/Spearman while sitting well below LEK005's threshold on adjusted R². A column already caught by LEK001 under that circumstance could slip past an R²-only guard and get reported a second time inside a LEK005 group, with the finding's own description claiming that none of the group's columns explains the target alone: true under R², false under LEK001's own metric, on the same data, in the same scan. `best_single_adjusted_r2` in the evidence below still reports the pure R² value; only the *skip decision* considers both metrics.
+
 ### When it does not fire
 
-- Either column alone already explains the target (LEK001's job)
+- Either column alone already explains the target by either metric: this module's adjusted R², or LEK001's own AUC/Spearman score (LEK001's job either way)
 - Fewer than `min_obs` complete rows for the pair
 - The target is constant, non-numeric, or absent
 - Fewer than two usable numeric features

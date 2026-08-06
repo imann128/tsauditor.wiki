@@ -30,7 +30,7 @@ report.filter(code="LEK001")
 | VAL001 | WARNING | validity | Value outside a declared bound | No | No |
 | VAL002 | CRITICAL | validity | Broken ordering relation | No | No |
 | PNL001 | WARNING | panel | Entities don't share a common time index | No | No |
-| PNL002 | WARNING | panel | Cross-sectional feature knows the future ordering | No | No |
+| PNL002 | WARNING | panel | Cross-sectional feature knows the future ordering | Opt-in: drop column | No |
 | PNL003 | INFO | panel | Entity too short to audit meaningfully | No | No |
 | PNL004 | WARNING | panel | Rows with a null entity id get no checks at all | No | No |
 
@@ -344,8 +344,8 @@ A cross-sectional feature (a rank, z-score, decile or sector-neutralised value c
 
 | Severity | Meaning | Count |
 | -------- | ------- | ----- |
-| CRITICAL | Will directly corrupt training or evaluation. Resolve before modeling. | 5 codes |
-| WARNING | Worth reviewing. May or may not need action depending on context. | 11 codes |
+| CRITICAL | Will directly corrupt training or evaluation. Resolve before modeling. | 6 codes |
+| WARNING | Worth reviewing. May or may not need action depending on context. | 13 codes |
 | INFO | Informational. No action required. | 2 codes |
 
 Severity is fixed by the code and never changes with the domain.

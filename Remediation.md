@@ -151,7 +151,7 @@ clean, report = tsa.fix(df, target="Direction", domain="finance")
 
 Exactly equivalent to `scan()` followed by `apply_fixes()`. It always returns **both** values, so the audit trail cannot be silently discarded; you keep the record of what changed and why.
 
-`missing`, `outliers`, `stuck`, `leakage`, and `verbose` pass straight through. `fix()` also accepts `available_at=` and `constraints=`, forwarding both to the underlying `scan()` call, so LEK004 (as-of leakage) and VAL001/VAL002 (validity) can run as part of a one-shot repair, not just through a separate `scan()` + `apply_fixes()` call.
+`missing`, `outliers`, `stuck`, `leakage`, and `verbose` pass straight through. `fix()` also accepts `available_at=`, `constraints=`, and `group_col=`, forwarding all three to the underlying `scan()` call, so LEK004 (as-of leakage), VAL001/VAL002 (validity), and panel repair can all run as part of a one-shot call, not just through a separate `scan()` + `apply_fixes()` call.
 
 ```python
 clean, report = tsa.fix(
@@ -191,6 +191,8 @@ ANO001          (stuck)
 ANO002          (point outliers)
 ANO003          (contextual spikes)
 ```
+
+On a panel scan, `affected_cells` is computed per entity, not pooled across the whole interleaved frame, for the same reason repair is: see [Panel Data](Panel-Data#health-score-is-per-entity-not-pooled).
 
 **Leakage is deliberately excluded.** A leaky column is a modeling risk, not a corrupt cell. Its values are perfectly valid data. Including leakage would conflate two different kinds of problem and make the score meaningless; you would not know whether a low score meant "dirty data" or "one bad feature."
 
@@ -310,6 +312,16 @@ This repairs only the failures that are unambiguous (frozen sensors and gaps) an
 | `"sensor"` | 3.5 | 3 | 3.0 |
 | `None` | 4.0 | 5 | 3.5 |
 
-These duplicate the detector modules' values. That duplication is a real maintenance hazard: if one side changed and the other did not, `apply_fixes` would silently modify cells the report never flagged. `tests/test_fix.py` asserts the repaired cell count matches the detector's own evidence, which pins them together. Keep that test passing if you touch either side.
+**These are not duplicated anymore.** Earlier versions of `apply_fixes` kept its own hand-copied version of every detector threshold and masking formula, connected to the real detectors (`anomaly/point.py`, `anomaly/contextual.py`) only by a comment. That drifted out of sync in practice once (a single-row-gap fix landed in the stuck-run detector without a matching update to the repair side, so `scan()` flagged a run that `apply_fixes` then silently failed to touch). Every threshold preset and masking formula above now lives in one place, `tsauditor/anomaly/_common.py`, imported by both the detectors and `apply_fixes`. There is no second copy left to drift; `tests/test_fix.py::test_detector_and_repair_share_the_same_threshold_and_mask_functions` asserts this by identity (the detector and repair modules resolve to the *same function object*), not just by matching output.
 
 See [Domain Presets](Domain-Presets) for the full picture.
+
+---
+
+## Repair order matters when a column has more than one finding
+
+A single column can carry more than one issue at once: an ANO002 outlier and an ANO003 spike, or a value stuck at an extreme constant, which is simultaneously an ANO002 outlier *and* an ANO001 stuck run. `apply_fixes` runs its repair steps in a fixed order (outliers/spikes, then stuck values, then imputation), and **every step detects its own targets from the original `df` you passed in, never from the version earlier steps have already modified.**
+
+This matters because detecting against an already-repaired column would silently change what a later step finds: an earlier step's NaN could make a later step "rediscover" nothing for cells the original scan actually flagged (so `last_fixes` would credit only the first action, even though the report raised both), and an earlier clip could shift the local rolling statistics ANO003's spike detection depends on for *other* nearby cells whose own value never changed. Re-detecting against the same pristine input the audit itself scored means each step always finds exactly what its own `Issue` reported, regardless of what an earlier step already touched.
+
+`cells_changed` in each `last_fixes` entry counts only the cells *that step* newly changes: a cell another step already NaN'd is not counted again, and a step that ends up changing nothing no longer adds a zero-`cells_changed` entry to the log.

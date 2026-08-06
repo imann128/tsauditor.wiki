@@ -189,12 +189,14 @@ VAL001 and VAL002 run only when you pass `constraints=`.
 
 Where the anomaly module finds values that are *statistically surprising*, this stage finds values that are *definitionally impossible*: a negative traded volume, a sentiment score outside [-1, 1], a bid above the ask. `tsauditor` has no way to know that a column named `sentiment` is bounded, so you declare the rule and it enforces it.
 
-A convenience: if you pass a flat mapping with no `"bounds"` or `"relations"` key, it is treated as `bounds`.
+A convenience: pass a flat mapping and it is treated as `bounds`. The flat and nested forms are told apart by *shape*, not by whether the dict happens to contain keys named `"bounds"` or `"relations"`, so a column literally named either of those is still handled correctly.
 
 ```python
 constraints={"spread": {"min": 0}}                    # treated as bounds
 constraints={"bounds": {"spread": {"min": 0}}}        # identical, explicit
 ```
+
+→ Full details on the disambiguation rule: [Validity Detectors](Detectors-Validity#the-flat-shorthand)
 
 → Full details: [Validity Detectors](Detectors-Validity)
 
@@ -231,4 +233,4 @@ report.to_dict()
 
 **Panel repair partitions first.** When the report came from a `group_col=` scan, `apply_fixes()` repairs each entity separately and writes back by position. Repairing an interleaved panel as one series carries values across entity boundaries: measured, a gap in a series near 10 was filled with ~1000 from the other entity.
 
-**Detectors and repairs share formulas.** `remediate.py` recomputes the outlier, spike, and stuck masks in order to repair them. Those formulas are duplicated from the detector modules, which is a real risk: if one changed and the other did not, `apply_fixes` would repair cells the report never flagged. The test suite pins them together: `tests/test_fix.py` asserts the repaired cell count matches the detector's own evidence. Keep that test passing if you touch either side.
+**Detectors and repairs share formulas — literally, not just by convention.** `remediate.py` recomputes the outlier, spike, and stuck masks in order to repair them, but it imports every threshold preset and masking function directly from `tsauditor/anomaly/_common.py` rather than keeping its own copy — the same function objects the detectors themselves call. This used to be a set of hand-duplicated formulas connected only by a comment, which drifted out of sync at least once in practice (the ANO001 single-row-gap bridge was added to the detector without a matching update to remediate's own copy). `tests/test_fix.py::test_detector_and_repair_share_the_same_threshold_and_mask_functions` asserts identity (`remediate.stuck_run_mask is anomaly_common.stuck_run_mask`, not just matching output) — drift is now structurally impossible, not merely tested for.
